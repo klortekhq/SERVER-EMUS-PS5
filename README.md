@@ -1,5 +1,8 @@
 # SERVER-EMUS-PS5
 
+Reviewed operational guide: [installation and use](docs/OPERATIONS.md).
+Reference revisions, license boundaries and outstanding gates: [2026-12-28 review](docs/ECOSYSTEM-REVIEW-2026-12-28.md).
+
 Portable library and random-access streaming server for the native PS5 emulator family.
 
 > **Estado / Status: MVP multi-consola funcional · v1.1**
