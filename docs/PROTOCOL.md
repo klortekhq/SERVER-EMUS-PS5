@@ -159,7 +159,7 @@ Content-Type: application/json
     {
       "name": "PS1",
       "system": "ps1",
-      "path": "/mnt/user/Multimedia/RomsRVK/PS1",
+      "path": "/path/to/library/ps1",
       "recursive": true,
       "extensions": [".cue", ".chd", ".m3u"]
     }

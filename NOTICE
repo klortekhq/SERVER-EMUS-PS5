@@ -1,0 +1,8 @@
+SERVER-EMUS-PS5
+Copyright (c) KLØRTEK HQ
+
+This repository provides a local, read-only game catalog and range-streaming
+companion server for native console homebrew frontends.
+
+No copyrighted ROMs, BIOS/firmware dumps, cryptographic keys, or proprietary
+SDK components are included or distributed by this project.
