@@ -30,8 +30,11 @@ type Entry struct {
 	ModifiedAt   time.Time     `json:"modified_at"`
 	ETag         string        `json:"etag"`
 	Metadata     *GameMetadata `json:"metadata,omitempty"`
-	HostPath     string        `json:"-"`
-	LibraryRoot  string        `json:"-"`
+	HasCover      bool          `json:"has_cover,omitempty"`
+	CoverExt      string        `json:"cover_ext,omitempty"`
+	HostPath      string        `json:"-"`
+	CoverHostPath string        `json:"-"`
+	LibraryRoot   string        `json:"-"`
 }
 
 // GameMetadata is an optional, user-maintained sidecar for a catalogued game.
@@ -161,6 +164,24 @@ func scanLibrary(
 		}
 	}
 
+	siblingCache := make(map[string]map[string]string)
+	loadSiblings := func(dir string) map[string]string {
+		if s, ok := siblingCache[dir]; ok {
+			return s
+		}
+		s := make(map[string]string)
+		if list, err := os.ReadDir(dir); err == nil {
+			for _, item := range list {
+				if item.IsDir() {
+					continue
+				}
+				s[strings.ToLower(item.Name())] = item.Name()
+			}
+		}
+		siblingCache[dir] = s
+		return s
+	}
+
 	return filepath.WalkDir(resolvedRoot, func(filePath string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return fmt.Errorf("scan %q: %w", lib.Name, err)
@@ -169,22 +190,34 @@ func scanLibrary(
 			return nil
 		}
 		if d.IsDir() {
-			if !lib.Recursive {
+			if !lib.Recursive || isExcludedSubdir(d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
+		ext := strings.ToLower(filepath.Ext(d.Name()))
 		if len(allowed) != 0 {
-			if _, ok := allowed[strings.ToLower(filepath.Ext(d.Name()))]; !ok {
+			if _, ok := allowed[ext]; !ok {
 				return nil
+			}
+		}
+
+		dir := filepath.Dir(filePath)
+		siblings := loadSiblings(dir)
+		stem := strings.TrimSuffix(d.Name(), filepath.Ext(d.Name()))
+		// Disc tracks paired with a same-stem descriptor stay accessible as anchored
+		// sidecars (?path=...) without cluttering the games list.
+		if ext == ".bin" || ext == ".img" || ext == ".iso" {
+			stemLower := strings.ToLower(stem)
+			for _, descExt := range []string{".cue", ".gdi", ".ccd"} {
+				if _, hasDesc := siblings[stemLower+descExt]; hasDesc {
+					return nil
+				}
 			}
 		}
 
 		resolvedPath, ok := resolveExistingWithinRoot(resolvedRoot, filePath)
 		if !ok {
-			// A regular-looking symlink may target a file outside the configured
-			// library. Keep it out of the catalog instead of turning the server
-			// into an arbitrary file reader.
 			return nil
 		}
 		info, err := os.Stat(resolvedPath)
@@ -206,18 +239,23 @@ func scanLibrary(
 			return fmt.Errorf("metadata for %q: %w", rel, err)
 		}
 
+		coverPath, coverExt := findSiblingCover(resolvedRoot, dir, stem, siblings)
+
 		entries[id] = Entry{
-			ID:           id,
-			Library:      lib.Name,
-			System:       lib.System,
-			Name:         d.Name(),
-			RelativePath: rel,
-			Size:         info.Size(),
-			ModifiedAt:   info.ModTime().UTC(),
-			ETag:         etag,
-			Metadata:     metadata,
-			HostPath:     resolvedPath,
-			LibraryRoot:  resolvedRoot,
+			ID:            id,
+			Library:       lib.Name,
+			System:        lib.System,
+			Name:          d.Name(),
+			RelativePath:  rel,
+			Size:          info.Size(),
+			ModifiedAt:    info.ModTime().UTC(),
+			ETag:          etag,
+			Metadata:      metadata,
+			HasCover:      coverPath != "",
+			CoverExt:      coverExt,
+			HostPath:      resolvedPath,
+			CoverHostPath: coverPath,
+			LibraryRoot:   resolvedRoot,
 		}
 		systems[lib.System]++
 		return nil
@@ -453,7 +491,7 @@ func (c *Catalog) ResolveFromAnchor(anchorID, virtualPath string) (Entry, bool) 
 }
 
 func resolveFromAnchor(anchor Entry, virtualPath string) (Entry, bool) {
-	if virtualPath == "" {
+	if virtualPath == "" || virtualPath == anchor.Name {
 		return anchor, true
 	}
 	if strings.IndexByte(virtualPath, 0) >= 0 {
@@ -622,6 +660,53 @@ func openEntry(entry Entry) (*os.File, Entry, error) {
 	// semantics unsafe for a running emulator. HostPath also follows the object
 	// actually opened so callers never retain a stale pre-open resolution.
 	entry.HostPath = openedPath
+	entry.Size = info.Size()
+	entry.ModifiedAt = info.ModTime().UTC()
+	entry.ETag = metadataETag(info.Size(), info.ModTime())
+	return f, entry, nil
+}
+
+func isExcludedSubdir(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "bios", "firmware", "system", "saves", "savedata", "cache",
+		"updates", "dlc", "patches", "ps3_game", "ps3_update",
+		"exefs", "romfs", "psp_game", "video_ts", ".trash", ".git":
+		return true
+	}
+	return false
+}
+
+func findSiblingCover(resolvedRoot, dir, stem string, siblings map[string]string) (string, string) {
+	stemLower := strings.ToLower(stem)
+	for _, suffix := range []string{".ppm", ".cover.ppm", ".png", ".jpg", ".jpeg", ".webp"} {
+		actual, ok := siblings[stemLower+suffix]
+		if !ok {
+			continue
+		}
+		candidate := filepath.Join(dir, actual)
+		resolved, valid := resolveExistingWithinRoot(resolvedRoot, candidate)
+		if !valid {
+			continue
+		}
+		info, err := os.Stat(resolved)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		return resolved, strings.ToLower(filepath.Ext(actual))
+	}
+	return "", ""
+}
+
+// OpenCover opens a game's sibling cover image while keeping host paths private.
+func (c *Catalog) OpenCover(id string) (*os.File, Entry, error) {
+	entry, ok := c.Get(id)
+	if !ok || !entry.HasCover || entry.CoverHostPath == "" {
+		return nil, Entry{}, os.ErrNotExist
+	}
+	f, info, _, err := openRegularWithinRoot(entry.LibraryRoot, entry.CoverHostPath)
+	if err != nil {
+		return nil, Entry{}, err
+	}
 	entry.Size = info.Size()
 	entry.ModifiedAt = info.ModTime().UTC()
 	entry.ETag = metadataETag(info.Size(), info.ModTime())

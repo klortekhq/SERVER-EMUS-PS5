@@ -1,13 +1,22 @@
 {
   "listen": "0.0.0.0:8787",
   "token": "",
+  "saves_dir": "/path/to/saves",
+  "discovery_port": 8787,
   "libraries": [
+    {
+      "name": "NES",
+      "system": "nes",
+      "path": "/path/to/library/nes",
+      "recursive": true,
+      "extensions": [".nes", ".fds", ".unf", ".unif"]
+    },
     {
       "name": "PS1",
       "system": "ps1",
       "path": "/path/to/library/ps1",
       "recursive": true,
-      "extensions": [".cue", ".chd", ".pbp", ".iso", ".ccd", ".toc", ".m3u", ".exe"]
+      "extensions": [".cue", ".chd", ".pbp", ".iso", ".img", ".ccd", ".toc", ".m3u", ".mds", ".exe"]
     }
   ]
 }

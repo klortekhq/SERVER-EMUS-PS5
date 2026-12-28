@@ -10,15 +10,8 @@ import (
 	"strings"
 
 	"github.com/klortekhq/server-emus-ps5/internal/config"
+	"github.com/klortekhq/server-emus-ps5/internal/systems"
 )
-
-var defaults = map[string][]string{
-	"ps1": {".cue", ".chd", ".pbp", ".iso", ".ccd", ".toc", ".m3u", ".exe"},
-	"ps2": {".iso", ".chd", ".cso", ".zso"},
-	"dreamcast": {".gdi", ".cdi", ".chd", ".cue"},
-	"saturn": {".cue", ".chd", ".ccd", ".mds"},
-	"psp": {".iso", ".cso", ".pbp", ".chd"},
-}
 
 func Run(in io.Reader, out io.Writer, path string) error {
 	scanner := bufio.NewScanner(in)
@@ -28,7 +21,7 @@ func Run(in io.Reader, out io.Writer, path string) error {
 	fmt.Fprintln(out, "Press Enter / pulsa Enter on an empty system to finish.")
 
 	for {
-		system, err := prompt(scanner, out, "System / sistema (ps1, ps2, dreamcast...): ")
+		system, err := prompt(scanner, out, "System / sistema (nes, snes, ps1, ps2, dreamcast...): ")
 		if err != nil {
 			return err
 		}
@@ -72,7 +65,7 @@ func Run(in io.Reader, out io.Writer, path string) error {
 			recursive = false
 		}
 
-		exts := append([]string(nil), defaults[system]...)
+		exts := systems.DefaultExtensions(system)
 		if len(exts) != 0 {
 			fmt.Fprintf(out, "Default extensions / extensiones: %s\n", strings.Join(exts, ", "))
 		}
@@ -119,7 +112,7 @@ func prompt(scanner *bufio.Scanner, out io.Writer, label string) (string, error)
 		if err := scanner.Err(); err != nil {
 			return "", err
 		}
-		return "", io.EOF
+		return "", nil
 	}
 	return scanner.Text(), nil
 }

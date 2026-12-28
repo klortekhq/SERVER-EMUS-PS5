@@ -468,3 +468,12 @@ block cache must invalidate blocks when the ETag changes.
 ### Security
 
 Only catalog IDs can be opened. There is no arbitrary host-path endpoint.
+
+
+### Multi-console shelf export, covers, save sync & LAN discovery
+
+- `GET /api/v1/shelf/library.tsv[?system=<id>&authority=<host:port>]` — exports the 5-column TSV (`system`, `id`, `title`, `emus://<authority>/<id>/<encoded-filename>`, `<cover-url-or-empty>`) consumed directly by `NATIVE-EMUS-PS5/frontend`, honoring `If-None-Match` against `catalog_etag`.
+- `GET` / `HEAD /api/v1/covers/{id}` — streams sibling cover artwork (`.ppm`, `.cover.ppm`, `.png`, `.jpg`, `.jpeg`, `.webp`) found inside the library root without exposing host paths.
+- `GET` / `HEAD` / `PUT /api/v1/saves/{system}/{id}` — enabled when `saves_dir` is configured; `PUT` requires a configured bearer token (`403` otherwise), enforces `[a-z0-9_.-]` identifiers (max 96 chars, no `..`), limits body size to 64 MiB (`413`), supports optimistic concurrency via `If-Match` (`412`), and commits atomically via temp file + fsync + rename.
+- UDP discovery (`discovery_port > 0`) — responds to `EMUS-DISCOVER-V1` probes with a compact, path-free, token-free JSON beacon (`service`, `api`, `http_port`, `systems`, `games`, `auth_required`, `capabilities`).
+- Auto-discovery CLI flag (`-auto-root <dir>`) — maps 50+ canonical console/handheld/microcomputer/arcade folder names to read-only libraries while skipping excluded folders (`BIOS`, `saves`, `firmware`, etc.) and symlink escapes.

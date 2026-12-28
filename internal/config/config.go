@@ -19,9 +19,11 @@ type Library struct {
 }
 
 type Config struct {
-	Listen    string    `json:"listen"`
-	Token     string    `json:"token,omitempty"`
-	Libraries []Library `json:"libraries"`
+	Listen        string    `json:"listen"`
+	Token         string    `json:"token,omitempty"`
+	SavesDir      string    `json:"saves_dir,omitempty"`
+	DiscoveryPort int       `json:"discovery_port,omitempty"`
+	Libraries     []Library `json:"libraries"`
 }
 
 func Load(path string) (Config, error) {
@@ -42,6 +44,24 @@ func Normalize(cfg Config) (Config, error) {
 		cfg.Listen = "0.0.0.0:8787"
 	}
 	cfg.Token = strings.TrimSpace(cfg.Token)
+	cfg.SavesDir = strings.Trim(strings.TrimSpace(cfg.SavesDir), "\"")
+	if cfg.SavesDir != "" {
+		abs, err := filepath.Abs(cfg.SavesDir)
+		if err != nil {
+			return cfg, fmt.Errorf("saves_dir: resolve path: %w", err)
+		}
+		info, err := os.Stat(abs)
+		if err != nil {
+			return cfg, fmt.Errorf("saves_dir: stat path: %w", err)
+		}
+		if !info.IsDir() {
+			return cfg, errors.New("saves_dir: path is not a directory")
+		}
+		cfg.SavesDir = filepath.Clean(abs)
+	}
+	if cfg.DiscoveryPort != 0 && (cfg.DiscoveryPort < 1 || cfg.DiscoveryPort > 65535) {
+		return cfg, fmt.Errorf("discovery_port: invalid port %d", cfg.DiscoveryPort)
+	}
 
 	libraries, err := NormalizeLibraries(cfg.Libraries)
 	if err != nil {
@@ -150,7 +170,6 @@ func Save(path string, cfg Config) error {
 	}
 
 	if runtime.GOOS != "windows" {
-		// Same-directory rename replaces atomically on Unix.
 		if err := os.Rename(tmpName, path); err != nil {
 			return fmt.Errorf("replace config: %w", err)
 		}
@@ -158,9 +177,6 @@ func Save(path string, cfg Config) error {
 		return nil
 	}
 
-	// Windows rename-over-existing semantics are different. Preserve the old
-	// configuration as a same-directory backup until the new file is in place
-	// so a failed replacement cannot silently destroy the working config.
 	backup := path + ".bak"
 	_ = os.Remove(backup)
 	hadOld := false

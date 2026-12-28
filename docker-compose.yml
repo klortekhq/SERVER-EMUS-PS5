@@ -1,0 +1,21 @@
+services:
+  server-emus-ps5:
+    build: .
+    image: klortek/server-emus-ps5:latest
+    container_name: server-emus-ps5
+    restart: unless-stopped
+    ports:
+      - "${SERVER_EMUS_PORT:-8787}:8787/tcp"
+      - "${SERVER_EMUS_DISCOVERY_PORT:-8787}:8787/udp"
+    volumes:
+      - "${SERVER_EMUS_ROMS_DIR:-./roms}:/roms:ro"
+      - "${SERVER_EMUS_SAVES_DIR:-./saves}:/saves:rw"
+    command:
+      - "-auto-root"
+      - "/roms"
+      - "-listen"
+      - "0.0.0.0:8787"
+      - "-saves-dir"
+      - "/saves"
+      - "-discovery-port"
+      - "8787"

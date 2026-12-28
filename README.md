@@ -2,7 +2,7 @@
 
 Portable library and random-access streaming server for the native PS5 emulator family.
 
-> **Estado / Status: MVP funcional · 55%**
+> **Estado / Status: MVP multi-consola funcional · v1.1**
 
 [Español](#español) · [English](#english)
 
@@ -124,6 +124,11 @@ Como las APIs de descubrimiento nunca devuelven paths físicos, la plantilla dej
 - POST /api/v1/catalog/rebuild
 - PUT /api/v1/admin/libraries
 - GET /api/v1/games?system=ps1
+- GET /api/v1/shelf/library.tsv?system=nes&authority=<host:port>
+- GET /api/v1/covers/{id}
+- GET / HEAD / PUT /api/v1/saves/{system}/{id} (PUT requiere bearer token)
+- UDP `EMUS-DISCOVER-V1` (opcional con `-discovery-port`)
+- CLI `-auto-root <carpeta>` para descubrir 50+ consolas en modo solo lectura
 - GET /api/v1/files/{id}
 - HEAD /api/v1/files/{id}
 - Range: bytes=start-end soportado por el endpoint de archivo
@@ -266,6 +271,11 @@ deliberately never return them.
 - POST /api/v1/catalog/rebuild
 - PUT /api/v1/admin/libraries
 - GET /api/v1/games?system=ps1
+- GET /api/v1/shelf/library.tsv?system=nes&authority=<host:port>
+- GET /api/v1/covers/{id}
+- GET / HEAD / PUT /api/v1/saves/{system}/{id} (PUT requiere bearer token)
+- UDP `EMUS-DISCOVER-V1` (opcional con `-discovery-port`)
+- CLI `-auto-root <carpeta>` para descubrir 50+ consolas en modo solo lectura
 - GET /api/v1/files/{id}
 - HEAD /api/v1/files/{id}
 - file endpoint supports standard Range: bytes=start-end
@@ -346,3 +356,8 @@ benchmarks, including Range/full-GET byte totals and cumulative/max file-request
 latency. The remaining work is physical-PS5 `emus://` validation,
 measured prefetch tuning and real LAN benchmarks against SMB. Anchored descriptor sidecars are now implemented so CUE/CCD/TOC/M3U
 layouts can stay portable without polluting the games catalog.
+
+
+## References
+
+See [`docs/SERVER-REFERENCES.md`](docs/SERVER-REFERENCES.md) and [`ACKNOWLEDGMENTS.md`](ACKNOWLEDGMENTS.md).

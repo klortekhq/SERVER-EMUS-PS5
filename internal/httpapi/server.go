@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -73,6 +74,7 @@ type Server struct {
 	catalog    *catalog.Catalog
 	token      string
 	configPath string
+	savesDir   string
 	cfg        config.Config
 	adminMu    sync.Mutex
 	started    time.Time
@@ -92,6 +94,7 @@ func NewManaged(cat *catalog.Catalog, cfg config.Config, configPath string) *Ser
 		catalog:    cat,
 		token:      strings.TrimSpace(cfg.Token),
 		configPath: strings.TrimSpace(configPath),
+		savesDir:   strings.TrimSpace(cfg.SavesDir),
 		cfg:        cfg,
 		started:    time.Now().UTC(),
 	}
@@ -107,6 +110,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("/api/v1/catalog/rebuild", s.rebuildCatalog)
 	api.HandleFunc("/api/v1/admin/libraries", s.replaceLibraries)
 	api.HandleFunc("/api/v1/games", s.games)
+	api.HandleFunc("/api/v1/shelf/library.tsv", s.shelfLibraryTSV)
+	api.HandleFunc("/api/v1/covers/", s.cover)
+	api.HandleFunc("/api/v1/saves/", s.saveEndpoint)
 	api.HandleFunc("/api/v1/files/", s.file)
 
 	root := http.NewServeMux()
@@ -161,6 +167,11 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 			"transport_metrics":          true,
 			"transport_metrics_reset":    s.token != "",
 			"web_admin":                  true,
+			"shelf_tsv":                  true,
+			"covers":                     true,
+			"save_sync":                  s.savesDir != "",
+			"save_sync_writes":           s.savesDir != "" && s.token != "",
+			"lan_discovery":              s.cfg.DiscoveryPort > 0,
 		},
 	})
 }
@@ -542,4 +553,126 @@ func rangePartCount(header string) int {
 		return 1
 	}
 	return strings.Count(value, ",") + 1
+}
+
+func safeAuthority(raw string) bool {
+	if raw == "" || len(raw) > 255 {
+		return false
+	}
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c <= 32 || c == 127 || c == '/' || c == '\\' || c == '?' || c == '#' {
+			return false
+		}
+	}
+	return true
+}
+
+func sanitizeTSVField(s string, maxLen int) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s) && b.Len() < maxLen; i++ {
+		c := s[i]
+		if c < 32 || c == 127 {
+			b.WriteByte(' ')
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func (s *Server) shelfLibraryTSV(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	if catalogNotModified(w, r, s.catalog.Revision()) {
+		return
+	}
+	authority := strings.TrimSpace(r.URL.Query().Get("authority"))
+	if authority == "" {
+		authority = strings.TrimSpace(r.Host)
+	}
+	if !safeAuthority(authority) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid authority"})
+		return
+	}
+	systemFilter := r.URL.Query().Get("system")
+	entries := s.catalog.Entries(systemFilter)
+
+	var out strings.Builder
+	out.WriteString("# SERVER-EMUS-PS5 shelf export (emus:// read-only URIs)\n")
+	for _, e := range entries {
+		name := sanitizeTSVField(e.Name, 256)
+		if name == "" || strings.ContainsAny(name, "/\\?#") {
+			continue
+		}
+		encodedName := url.PathEscape(name)
+		uri := "emus://" + authority + "/" + e.ID + "/" + encodedName
+		if len(uri) > 4096 {
+			continue
+		}
+		title := name
+		if e.Metadata != nil && strings.TrimSpace(e.Metadata.Title) != "" {
+			title = sanitizeTSVField(e.Metadata.Title, 512)
+		} else if dot := strings.LastIndexByte(name, '.'); dot > 0 {
+			title = name[:dot]
+		}
+		coverURL := ""
+		if e.HasCover {
+			coverURL = "http://" + authority + "/api/v1/covers/" + e.ID
+		}
+		out.WriteString(e.System)
+		out.WriteByte('\t')
+		out.WriteString(e.ID)
+		out.WriteByte('\t')
+		out.WriteString(title)
+		out.WriteByte('\t')
+		out.WriteString(uri)
+		out.WriteByte('\t')
+		out.WriteString(coverURL)
+		out.WriteByte('\n')
+	}
+	w.Header().Set("Content-Type", "text/tab-separated-values; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, out.String())
+}
+
+func coverContentType(ext string) string {
+	switch strings.ToLower(ext) {
+	case ".ppm":
+		return "image/x-portable-pixmap"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+func (s *Server) cover(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		methodNotAllowed(w, "GET, HEAD")
+		return
+	}
+	id := strings.TrimPrefix(r.URL.Path, "/api/v1/covers/")
+	if id == "" || strings.Contains(id, "/") || strings.Contains(id, "\\") {
+		http.NotFound(w, r)
+		return
+	}
+	f, entry, err := s.catalog.OpenCover(id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", coverContentType(entry.CoverExt))
+	w.Header().Set("ETag", entry.ETag)
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	http.ServeContent(w, r, entry.ID+entry.CoverExt, entry.ModifiedAt, f)
 }
